@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Comment Moderation Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+      body {
+        background: radial-gradient(circle at top left, #0f172a, #020617);
+        color: #f8fafc;
+      }
+      .category-safe { background-color: #16a34a33; color: #22c55e; }
+      .category-abusive { background-color: #ef444433; color: #ef4444; }
+      .category-hate { background-color: #f9731633; color: #fb923c; }
+      .category-sexual { background-color: #db277733; color: #f472b6; }
+      .category-anti { background-color: #0ea5e933; color: #38bdf8; }
+      .category-unknown { background-color: #64748b33; color: #94a3b8; }
+    </style>
+  </head>
+
+  <body class="min-h-screen flex flex-col items-center p-6">
+    <h1 class="text-3xl font-bold mb-6 text-center text-blue-400">
+      ⚡ Gemini AI Comment Moderation
+    </h1>
+
+    <!-- Input + Buttons -->
+    <div class="flex flex-col sm:flex-row gap-3 w-full max-w-2xl justify-center mb-4">
+      <input
+        id="videoId"
+        type="text"
+        placeholder="Enter YouTube Video ID..."
+        class="flex-1 px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100"
+      />
+      <button
+        id="analyzeBtn"
+        class="px-6 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition-all"
+      >
+        Analyze Comments
+      </button>
+    </div>
+
+    <!-- Search + Download -->
+    <div class="flex flex-wrap gap-3 mb-4 justify-center">
+      <input
+        id="searchBar"
+        type="text"
+        placeholder="🔍 Search comment or category..."
+        class="px-4 py-2 rounded-lg bg-slate-800 border border-slate-600 text-slate-100 w-64"
+      />
+      <button
+        id="downloadCsv"
+        class="px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-white font-semibold"
+      >
+        ⬇️ Download CSV
+      </button>
+      <button
+        id="downloadPdf"
+        class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold"
+      >
+        🧾 Download PDF
+      </button>
+    </div>
+
+    <!-- Loading indicator -->
+    <div id="loading" class="hidden text-blue-400 animate-pulse mb-4">
+      ⏳ Analyzing comments with Gemini...
+    </div>
+
+    <!-- ✅ Progress Display with ETA + Cancel -->
+    <div id="progressContainer" class="hidden text-center mb-4">
+      <div class="w-full bg-slate-800 rounded-lg h-4">
+        <div id="progressBar" class="bg-blue-500 h-4 rounded-lg" style="width: 0%"></div>
+      </div>
+      <p id="progressText" class="mt-2 text-slate-300 text-sm">Starting analysis...</p>
+      <p id="etaText" class="text-slate-400 text-xs mt-1">ETA: calculating...</p>
+      <button
+        id="cancelBtn"
+        class="mt-2 px-3 py-1 bg-red-600 rounded text-white text-sm hover:bg-red-700"
+      >
+        🛑 Cancel Analysis
+      </button>
+    </div>
+
+    <!-- Results container -->
+    <div id="results" class="grid grid-cols-1 md:grid-cols-2 gap-4 w-full max-w-5xl"></div>
+
+    <script>
+      const apiBase ="https://your-app.onrender.com";
+";
+      let allResults = [];
+
+      // 🚀 Progress Polling Function (with ETA)
+      async function pollProgress() {
+        const bar = document.getElementById("progressBar");
+        const text = document.getElementById("progressText");
+        const eta = document.getElementById("etaText");
+        const container = document.getElementById("progressContainer");
+        container.classList.remove("hidden");
+
+        let interval = setInterval(async () => {
+          try {
+            const res = await fetch(`${apiBase}/progress`);
+            const data = await res.json();
+
+            if (data.total > 0) {
+              const percent = ((data.current / data.total) * 100).toFixed(1);
+              bar.style.width = `${percent}%`;
+              text.textContent = `Analyzed ${data.current}/${data.total} comments (${percent}%) — ${data.status}`;
+              eta.textContent = `ETA: ${data.eta || "calculating..."}`;
+            }
+
+            if (data.status === "completed" || data.status === "cancelled") {
+              clearInterval(interval);
+              text.textContent =
+                data.status === "completed"
+                  ? "✅ Analysis completed successfully!"
+                  : "🛑 Analysis cancelled by user.";
+              eta.textContent = "";
+              setTimeout(() => container.classList.add("hidden"), 5000);
+            }
+          } catch {
+            clearInterval(interval);
+          }
+        }, 3000);
+      }
+
+      // 🛑 Cancel Button Event
+      document.getElementById("cancelBtn").addEventListener("click", async () => {
+        await fetch(`${apiBase}/cancel`, { method: "POST" });
+        alert("🛑 Analysis cancelled!");
+      });
+
+      // ⚡ Analyze Comments
+      document.getElementById("analyzeBtn").addEventListener("click", async () => {
+        const videoId = document.getElementById("videoId").value.trim();
+        if (!videoId) return alert("Please enter a YouTube video ID");
+
+        const resultsDiv = document.getElementById("results");
+        const loading = document.getElementById("loading");
+        resultsDiv.innerHTML = "";
+        loading.classList.remove("hidden");
+
+        pollProgress(); // 🟢 Start showing live progress
+
+        try {
+          const res = await fetch(`${apiBase}/youtube/${videoId}`);
+          if (!res.ok) throw new Error("Failed to fetch from backend");
+          const data = await res.json();
+          loading.classList.add("hidden");
+
+          if (!data.results) {
+            resultsDiv.innerHTML = "<p class='text-red-400'>No comments found.</p>";
+            return;
+          }
+
+          allResults = data.results.map((item) => ({
+            comment: item.comment,
+            category: item.analysis.category || "Unknown",
+            reason: item.analysis.reason || "N/A",
+          }));
+
+          renderResults(allResults);
+        } catch (err) {
+          loading.classList.add("hidden");
+          resultsDiv.innerHTML = `<p class='text-red-400'>Error: ${err.message}</p>`;
+        }
+      });
+
+      // Render Cards
+      function renderResults(list) {
+        const resultsDiv = document.getElementById("results");
+        resultsDiv.innerHTML = "";
+        list.forEach((item) => {
+          const catClass = `category-${item.category.toLowerCase().replace(/\s+/g, "-")}`;
+          resultsDiv.innerHTML += `
+            <div class="p-4 rounded-xl shadow-lg bg-slate-900 border border-slate-700 hover:scale-[1.02] transition">
+              <p class="text-sm text-slate-300 mb-2">💬 ${item.comment}</p>
+              <span class="text-xs font-semibold px-2 py-1 rounded ${catClass}">
+                ${item.category}
+              </span>
+              <p class="text-xs mt-2 text-slate-400">${item.reason}</p>
+            </div>`;
+        });
+      }
+
+      // Search Filter
+      document.getElementById("searchBar").addEventListener("input", (e) => {
+        const val = e.target.value.toLowerCase();
+        const filtered = allResults.filter(
+          (r) =>
+            r.comment.toLowerCase().includes(val) ||
+            r.category.toLowerCase().includes(val)
+        );
+        renderResults(filtered);
+      });
+
+      // CSV Download
+      document.getElementById("downloadCsv").addEventListener("click", () => {
+        if (!allResults.length) return alert("No data to download.");
+        const csv = ["Comment,Category,Reason"];
+        allResults.forEach((r) =>
+          csv.push(`"${r.comment.replace(/"/g, '""')}","${r.category}","${r.reason.replace(/"/g, '""')}"`)
+        );
+        const blob = new Blob([csv.join("\n")], { type: "text/csv" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "AI_Moderation_Report.csv";
+        a.click();
+      });
+
+      // PDF Download
+      document.getElementById("downloadPdf").addEventListener("click", () => {
+        if (!allResults.length) return alert("No data to download.");
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        doc.text("AI Comment Moderation Report", 10, 10);
+        let y = 20;
+        allResults.forEach((r, i) => {
+          doc.text(`${i + 1}. Comment: ${r.comment}`, 10, y);
+          y += 6;
+          doc.text(`Category: ${r.category}`, 10, y);
+          y += 6;
+          doc.text(`Reason: ${r.reason}`, 10, y);
+          y += 10;
+          if (y > 270) { doc.addPage(); y = 20; }
+        });
+        doc.save("AI_Moderation_Report.pdf");
+      });
+    </script>
+  </body>
+</html>
